@@ -12,6 +12,7 @@ add_executable(itmo-gl-hw-2026
     main.cpp
     window.cpp window.h
     gltfmesh.cpp gltfmesh.h
+    ssao.cpp ssao.h
     openglwidget.cpp openglwidget.h
     resources.qrc
 )

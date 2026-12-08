@@ -10,9 +10,11 @@ uniform float spotIntensity;
 uniform float outerCone;
 uniform float innerCone;
 
-out vec4 color;
+uniform mat3 viewNormalMatrix;
+uniform vec3 material;
 
-const vec3 material = vec3(0.35, 0.55, 0.75);
+layout(location = 0) out vec4 color;
+layout(location = 1) out vec4 viewNormal;
 
 vec3 phong(vec3 normal, vec3 light, vec3 view)
 {
@@ -36,4 +38,5 @@ void main()
     result += directionalIntensity * phong(normal, directional, view);
     result += spotIntensity * cone * phong(normal, view, view) / (1.0 + 0.05 * distanceSquared);
     color = vec4(result, 1.0);
+    viewNormal = vec4(normalize(viewNormalMatrix * normal), 1.0);
 }

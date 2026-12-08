@@ -3,5 +3,9 @@
         <file>models/cube.gltf</file>
         <file>shaders/morph.vs</file>
         <file>shaders/morph.fs</file>
+        <file>models/arch.gltf</file>
+        <file>shaders/screen.vs</file>
+        <file>shaders/ssao.fs</file>
+        <file>shaders/compose.fs</file>
     </qresource>
 </RCC>

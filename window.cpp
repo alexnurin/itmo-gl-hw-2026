@@ -2,7 +2,9 @@
 
 #include "gltfmesh.h"
 #include "openglwidget.h"
+#include "ssao.h"
 
+#include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFocusEvent>
 #include <QFormLayout>
@@ -16,6 +18,7 @@
 #include <QOpenGLVertexArrayObject>
 #include <QSet>
 #include <QSlider>
+#include <QSpinBox>
 #include <QVBoxLayout>
 #include <QtMath>
 
@@ -26,6 +29,20 @@
 #include <utility>
 
 namespace {
+
+struct ViewMesh
+{
+    QOpenGLVertexArrayObject vao;
+    QOpenGLBuffer buffer{QOpenGLBuffer::VertexBuffer};
+    int indexOffset = 0;
+    int indexCount = 0;
+
+    void destroy()
+    {
+        vao.destroy();
+        buffer.destroy();
+    }
+};
 
 class MorphView : public OpenGLWidget
 {
@@ -45,20 +62,12 @@ public:
     float directional = 0.8f;
     float spot = 0.9f;
     float cone = 22.0f;
+    Ssao ssao;
 
 private:
     void onInit() override
     {
         glClearColor(0.08f, 0.09f, 0.11f, 1.0f);
-        glEnable(GL_DEPTH_TEST);
-        glEnable(GL_CULL_FACE);
-
-        const auto model = loadGltfMesh(":/models/cube.gltf");
-        if (!model) {
-            qCritical("Could not load the glTF mesh");
-            return;
-        }
-
         auto program = std::make_unique<QOpenGLShaderProgram>();
         if (!program->addShaderFromSourceFile(QOpenGLShader::Vertex, ":/shaders/morph.vs") ||
             !program->addShaderFromSourceFile(QOpenGLShader::Fragment, ":/shaders/morph.fs") ||
@@ -67,19 +76,10 @@ private:
             return;
         }
 
-        if (!vao_.create() || !buffer_.create()) {
-            qCritical("Could not create mesh buffers");
+        if (!loadMesh(cube_, ":/models/cube.gltf") ||
+            !loadMesh(arch_, ":/models/arch.gltf") || !ssao.initialize())
             return;
-        }
 
-        QOpenGLVertexArrayObject::Binder bind(&vao_);
-        buffer_.bind();
-        buffer_.allocate(model->data.constData(), static_cast<int>(model->data.size()));
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, buffer_.bufferId());
-        bindAttribute(0, model->positions);
-        bindAttribute(1, model->normals);
-        indexOffset_ = model->indices.offset;
-        indexCount_ = model->indices.count;
         program_ = std::move(program);
 
         connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &MorphView::releaseResources);
@@ -94,10 +94,16 @@ private:
 
     void onRender() override
     {
-        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        if (!program_)
+        const GLuint target = defaultFramebufferObject();
+        if (!program_ || !ssao.bindScene(size() * devicePixelRatioF())) {
+            glBindFramebuffer(GL_FRAMEBUFFER, target);
+            glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             return;
+        }
 
+        glEnable(GL_DEPTH_TEST);
+        glEnable(GL_CULL_FACE);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         const auto forward = direction();
         moveCamera(forward);
         QMatrix4x4 view;
@@ -105,7 +111,7 @@ private:
 
         program_->bind();
         program_->setUniformValue("mvp", projection_ * view);
-        program_->setUniformValue("morph", morph);
+        program_->setUniformValue("viewNormalMatrix", view.normalMatrix());
         program_->setUniformValue("eye", eye_);
         program_->setUniformValue("spotDirection", forward);
         program_->setUniformValue("directionalIntensity", directional);
@@ -113,10 +119,41 @@ private:
         program_->setUniformValue("outerCone", std::cos(qDegreesToRadians(cone)));
         program_->setUniformValue("innerCone", std::cos(qDegreesToRadians(cone * 0.8f)));
 
-        QOpenGLVertexArrayObject::Binder bind(&vao_);
-        glDrawElements(GL_TRIANGLES, indexCount_, GL_UNSIGNED_SHORT,
-                       reinterpret_cast<const void *>(quintptr(indexOffset_)));
+        program_->setUniformValue("morph", 0.0f);
+        program_->setUniformValue("material", QVector3D(0.52f, 0.47f, 0.40f));
+        drawMesh(arch_);
+        program_->setUniformValue("morph", morph);
+        program_->setUniformValue("material", QVector3D(0.35f, 0.55f, 0.75f));
+        drawMesh(cube_);
         program_->release();
+
+        ssao.present(target, projection_);
+    }
+
+    bool loadMesh(ViewMesh &mesh, const QString &path)
+    {
+        const auto model = loadGltfMesh(path);
+        if (!model || !mesh.vao.create() || !mesh.buffer.create()) {
+            qCritical("Could not load mesh: %s", qPrintable(path));
+            return false;
+        }
+
+        QOpenGLVertexArrayObject::Binder bind(&mesh.vao);
+        mesh.buffer.bind();
+        mesh.buffer.allocate(model->data.constData(), static_cast<int>(model->data.size()));
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.buffer.bufferId());
+        bindAttribute(0, model->positions);
+        bindAttribute(1, model->normals);
+        mesh.indexOffset = model->indices.offset;
+        mesh.indexCount = model->indices.count;
+        return true;
+    }
+
+    void drawMesh(ViewMesh &mesh)
+    {
+        QOpenGLVertexArrayObject::Binder bind(&mesh.vao);
+        glDrawElements(GL_TRIANGLES, mesh.indexCount, GL_UNSIGNED_SHORT,
+                       reinterpret_cast<const void *>(quintptr(mesh.indexOffset)));
     }
 
     void bindAttribute(GLuint location, const GltfAccessor &attribute)
@@ -133,8 +170,9 @@ private:
         disconnect(context(), &QOpenGLContext::aboutToBeDestroyed, this, &MorphView::releaseResources);
         makeCurrent();
         program_.reset();
-        vao_.destroy();
-        buffer_.destroy();
+        ssao.release();
+        arch_.destroy();
+        cube_.destroy();
         doneCurrent();
     }
 
@@ -199,11 +237,9 @@ private:
             lastMouse_.reset();
     }
 
-    QOpenGLVertexArrayObject vao_;
-    QOpenGLBuffer buffer_{QOpenGLBuffer::VertexBuffer};
+    ViewMesh cube_;
+    ViewMesh arch_;
     std::unique_ptr<QOpenGLShaderProgram> program_;
-    int indexOffset_ = 0;
-    int indexCount_ = 0;
 
     QMatrix4x4 projection_;
     QElapsedTimer frameTime_;
@@ -230,11 +266,11 @@ Window::Window()
 
     auto *settings = new QFormLayout;
     settings->addRow("Morph", morph);
-    const auto lightControl = [this, canvas, settings](const QString &label, float &value,
+    const auto floatControl = [this, canvas, settings](const QString &label, float &value,
                                                         double min, double max, double step) {
         auto *control = new QDoubleSpinBox(this);
         control->setRange(min, max);
-        control->setDecimals(step < 1.0 ? 1 : 0);
+        control->setDecimals(step < 0.1 ? 2 : (step < 1.0 ? 1 : 0));
         control->setSingleStep(step);
         control->setValue(value);
         settings->addRow(label, control);
@@ -242,9 +278,27 @@ Window::Window()
             value = float(changed);
         });
     };
-    lightControl("Directional", canvas->directional, 0.0, 3.0, 0.1);
-    lightControl("Spot", canvas->spot, 0.0, 3.0, 0.1);
-    lightControl("Spot cone", canvas->cone, 5.0, 65.0, 1.0);
+    floatControl("Directional", canvas->directional, 0.0, 3.0, 0.1);
+    floatControl("Spot", canvas->spot, 0.0, 3.0, 0.1);
+    floatControl("Spot cone", canvas->cone, 5.0, 65.0, 1.0);
+
+    const auto intControl = [this, canvas, settings](const QString &label, int &value, int min, int max) {
+        auto *control = new QSpinBox(this);
+        control->setRange(min, max);
+        control->setValue(value);
+        settings->addRow(label, control);
+        connect(control, &QSpinBox::valueChanged, canvas, [&value](int changed) {
+            value = changed;
+        });
+    };
+    intControl("AO samples", canvas->ssao.samples, 4, 64);
+    intControl("Blur radius", canvas->ssao.blurRadius, 0, 4);
+    floatControl("Depth tolerance", canvas->ssao.depthTolerance, 0.02, 0.60, 0.02);
+    auto *preview = new QCheckBox("Show SSAO buffer", this);
+    settings->addRow(preview);
+    connect(preview, &QCheckBox::toggled, canvas, [canvas](bool checked) {
+        canvas->ssao.preview = checked;
+    });
 
     auto *fps = new QLabel("FPS: 0", this);
     settings->addRow(fps);

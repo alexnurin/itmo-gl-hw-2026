@@ -11,8 +11,12 @@ out vec3 surfaceNormal;
 
 void main()
 {
-    vec3 sphere = normalize(position);
-    surfacePosition = mix(position, sphere, morph);
-    surfaceNormal = normalize(mix(normal, sphere, morph));
+    surfacePosition = position;
+    surfaceNormal = normal;
+    if (morph > 0.0) {
+        vec3 sphere = normalize(position);
+        surfacePosition = mix(position, sphere, morph);
+        surfaceNormal = normalize(mix(normal, sphere, morph));
+    }
     gl_Position = mvp * vec4(surfacePosition, 1.0);
 }
