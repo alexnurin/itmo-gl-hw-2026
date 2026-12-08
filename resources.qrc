@@ -1,7 +1,7 @@
 <RCC>
     <qresource prefix="/">
-        <file>shaders/template.fs</file>
-        <file>shaders/template.vs</file>
-        <file>textures/cat.jpg</file>
+        <file>models/cube.gltf</file>
+        <file>shaders/morph.vs</file>
+        <file>shaders/morph.fs</file>
     </qresource>
 </RCC>
