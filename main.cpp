@@ -3,26 +3,22 @@
 #include <QApplication>
 #include <QSurfaceFormat>
 
-constexpr auto g_sampels = 16;
-constexpr auto g_gl_major_version = 3;
-constexpr auto g_gl_minor_version = 3;
-
 int main(int argc, char *argv[])
 {
-    // Create app and set attributes.
-    QApplication::setAttribute(Qt::AA_UseDesktopOpenGL);
-    QApplication a(argc, argv);
-
-    // Set default surface format.
     QSurfaceFormat format;
-    format.setSamples(g_sampels);
-    format.setVersion(g_gl_major_version, g_gl_minor_version);
+    format.setRenderableType(QSurfaceFormat::OpenGL);
     format.setProfile(QSurfaceFormat::CoreProfile);
+#ifdef Q_OS_MACOS
+    format.setVersion(4, 1);
+#else
+    format.setVersion(3, 3);
+#endif
+    format.setDepthBufferSize(24);
     QSurfaceFormat::setDefaultFormat(format);
 
+    QApplication app(argc, argv);
     Window window;
-    window.resize(640, 480);
+    window.resize(900, 680);
     window.show();
-
-    return a.exec();
+    return app.exec();
 }
